@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KENKA LIVE - リアルタイム喧嘩バトル配信</title>
+  <!-- Firebase SDK (v9 Compat) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <style>
+    :root {
+      --bg-dark: #0f0f13;
+      --panel-bg: #18181f;
+      --accent-red: #ff2a55;
+      --accent-blue: #00d2ff;
+      --text-main: #f0f0f5;
+      --text-muted: #8e8e9e;
+      --border-color: #2c2c38;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: sans-serif; }
+    body { background-color: var(--bg-dark); color: var(--text-main); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+    /* ヘッダー */
+    header { background-color: var(--panel-bg); border-bottom: 1px solid var(--border-color); padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .logo { font-size: 1.3rem; font-weight: 900; display: flex; align-items: center; gap: 8px; }
+    .logo span { background: var(--accent-red); color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.85rem; }
+    
+    .controls { display: flex; gap: 8px; align-items: center; }
+    .btn { border: none; padding: 8px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; color: white; transition: 0.2s; font-size: 0.85rem; }
+    .btn-host { background-color: var(--accent-red); }
+    .btn-join { background-color: var(--accent-blue); color: #000; }
+    .btn-stop { background-color: #444; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* メインレイアウト */
+    main { display: flex; flex: 1; overflow: hidden; }
+    .stream-section { flex: 1; display: flex; flex-direction: column; padding: 16px; overflow-y: auto; }
+    
+    /* 1対1 対戦ステージ */
+    .battle-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background-color: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border-color);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+    }
+
+    .fighter-slot {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background-color: #121218;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .fighter-slot video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    video.mirror { transform: scaleX(-1); }
+
+    .slot-label {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.7);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      font-weight: bold;
+      z-index: 5;
+    }
+
+    .vs-badge {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: var(--accent-red);
+      color: white;
+      font-weight: 900;
+      font-size: 1.2rem;
+      padding: 6px 12px;
+      border-radius: 8px;
+      z-index: 10;
+      box-shadow: 0 0 15px rgba(255,42,85,0.8);
+      pointer-events: none;
+    }
+
+    .empty-slot-text {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 10px;
+    }
+
+    .live-badges { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; z-index: 10; }
+    .badge-live { background-color: var(--accent-red); color: white; font-weight: bold; padding: 3px 8px; border-radius: 4px; font-size: 0.75rem; }
+    .badge-role { background-color: rgba(0, 0, 0, 0.75); padding: 3px 8px; border-radius: 4px; font-size: 0.75rem; border: 1px solid #444; }
+
+    #effect-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 20; }
+    .floating-item { position: absolute; bottom: 20px; font-size: 2rem; animation: floatUp 2.5s ease-out forwards; }
+
+    .stream-info { margin-top: 14px; background-color: var(--panel-bg); padding: 14px; border-radius: 12px; border: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .action-buttons { display: flex; gap: 8px; }
+    .gift-btn { background-color: #252530; color: var(--text-main); border: 1px solid var(--border-color); padding: 7px 12px; border-radius: 20px; cursor: pointer; font-weight: bold; font-size: 0.85rem; }
+    .gift-btn:hover { border-color: var(--accent-red); }
+
+    /* チャットエリア */
+    .chat-section { width: 350px; background-color: var(--panel-bg); border-left: 1px solid var(--border-color); display: flex; flex-direction: column; }
+    .chat-header { padding: 12px 16px; border-bottom: 1px solid var(--border-color); font-weight: bold; font-size: 0.9rem; display: flex; justify-content: space-between; }
+    .chat-messages { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .msg { font-size: 0.9rem; line-height: 1.4; word-break: break-word; }
+    .msg-user { font-weight: bold; color: var(--accent-blue); margin-right: 6px; }
+    .msg-user.fighter { color: var(--accent-red); }
+    .msg-superchat { background: linear-gradient(90deg, rgba(255,42,85,0.25), rgba(255,140,0,0.25)); border-left: 4px solid var(--accent-red); padding: 8px; border-radius: 6px; }
+    .superchat-amount { font-weight: bold; color: #ffcc00; display: block; font-size: 0.8rem; }
+
+    .chat-input-area { padding: 10px; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 6px; }
+    .chat-row { display: flex; gap: 6px; }
+    .chat-input-area input { background-color: var(--bg-dark); border: 1px solid var(--border-color); color: white; padding: 8px 10px; border-radius: 6px; outline: none; font-size: 0.9rem; }
+    #username-input { width: 95px; }
+    #chat-input { flex: 1; }
+    .chat-input-area button { background-color: var(--accent-blue); color: #000; border: none; padding: 0 14px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+
+    @keyframes floatUp {
+      0% { transform: translateY(0) scale(0.8); opacity: 1; }
+      100% { transform: translateY(-250px) scale(1.4); opacity: 0; }
+    }
+    @media (max-width: 850px) {
+      main { flex-direction: column; }
+      .chat-section { width: 100%; height: 45vh; border-left: none; border-top: 1px solid var(--border-color); }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">KENKA<span>LIVE</span></div>
+    <div class="controls">
+      <button class="btn btn-host" id="btn-join-battle">⚔️ 配信に参戦する (カメラON)</button>
+      <button class="btn btn-join" id="btn-watch">👀 観戦する</button>
+      <button class="btn btn-stop" id="btn-leave" style="display:none;">退出</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stream-section">
+      <div class="battle-stage">
+        <div class="live-badges">
+          <div class="badge-live">LIVE</div>
+          <div class="badge-role" id="role-badge">未接続</div>
+        </div>
+
+        <div class="vs-badge">VS</div>
+
+        <!-- 配信者枠1 -->
+        <div class="fighter-slot" id="slot-1">
+          <div class="empty-slot-text" id="empty-1">配信者1 待機中...</div>
+          <video id="video-1" autoplay playsinline style="display: none;"></video>
+          <div class="slot-label" id="label-1" style="display:none;">参戦者 1</div>
+        </div>
+
+        <!-- 配信者枠2 -->
+        <div class="fighter-slot" id="slot-2">
+          <div class="empty-slot-text" id="empty-2">配信者2 待機中...</div>
+          <video id="video-2" autoplay playsinline style="display: none;"></video>
+          <div class="slot-label" id="label-2" style="display:none;">参戦者 2</div>
+        </div>
+
+        <div id="effect-layer"></div>
+      </div>
+
+      <div class="stream-info">
+        <div>
+          <div style="font-weight: bold; font-size: 1.05rem;">【公開バトル会場】全員共通メインステージ</div>
+          <div style="font-size: 0.8rem; color: var(--text-muted);" id="connection-status">上のボタンから「参戦」または「観戦」を選んでください</div>
+        </div>
+        <div class="action-buttons">
+          <button class="gift-btn" onclick="sendGift('🔥', 500, 'もっとやれ！！')">🔥 ¥500</button>
+          <button class="gift-btn" onclick="sendGift('🥊', 1000, 'どっちも引くな！')">🥊 ¥1,000</button>
+          <button class="gift-btn" onclick="sendGift('👑', 5000, '神回確定ｗｗｗ')">👑 ¥5,000</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="chat-section">
+      <div class="chat-header">
+        <span>全体ライブチャット</span>
+        <span style="color: var(--accent-red); font-size: 0.8rem;">● リアルタイム同期</span>
+      </div>
+      <div class="chat-messages" id="chat-box"></div>
+      <form class="chat-input-area" id="chat-form">
+        <div class="chat-row">
+          <input type="text" id="username-input" placeholder="名前" value="匿名">
+          <input type="text" id="chat-input" placeholder="コメントを入力..." autocomplete="off">
+          <button type="submit">送信</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+
+  <script>
+    // =========================================================================
+    // ★重要★ ここに自分のFirebaseプロジェクトの設定を貼り付けてください
+    // =========================================================================
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT_ID.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+    // =========================================================================
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // 部屋IDなしの単一グローバルステージ
+    const STAGE_REF = db.ref('global_stage');
+
+    const rtcConfig = {
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    };
+
+    const btnBattle = document.getElementById('btn-join-battle');
+    const btnWatch = document.getElementById('btn-watch');
+    const btnLeave = document.getElementById('btn-leave');
+    const roleBadge = document.getElementById('role-badge');
+    const connStatus = document.getElementById('connection-status');
+    const chatBox = document.getElementById('chat-box');
+
+    const myId = 'u_' + Math.random().toString(36).substr(2, 9);
+    let mySlot = null; // 1 or 2 (配信者の場合)
+    let localStream = null;
+    let outboundPCs = {}; // 自分の映像を他人に送る用
+    let inboundPCs = {};  // 他人の映像を受信する用
+
+    // チャットはページを開いた瞬間からリアルタイム受信開始
+    STAGE_REF.child('messages').limitToLast(50).on('child_added', (snapshot) => {
+      renderMessage(snapshot.val());
+    });
+
+    // 1. 「配信に参戦する」ボタン
+    btnBattle.addEventListener('click', async () => {
+      // 空いている配信枠(slot1 or slot2)を確認
+      const slotsSnap = await STAGE_REF.child('slots').once('value');
+      const slots = slotsSnap.val() || {};
+
+      if (!slots.slot1) {
+        mySlot = 1;
+      } else if (!slots.slot2) {
+        mySlot = 2;
+      } else {
+        return alert('現在2人が対戦中のため満員です！「観戦する」から参加してください。');
+      }
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        
+        // 自分の枠を確保（ブラウザを閉じたら自動解放）
+        const mySlotRef = STAGE_REF.child(`slots/slot${mySlot}`);
+        await mySlotRef.set({ id: myId, active: true });
+        mySlotRef.onDisconnect().remove();
+        STAGE_REF.child(`signals/slot${mySlot}`).onDisconnect().remove();
+
+        // 自分の画面に映像表示
+        showVideo(mySlot, localStream, true, `参戦者 ${mySlot} (あなた)`);
+        setupUI(`参戦者 ${mySlot} (配信中)`);
+        connStatus.textContent = `ステージ枠${mySlot}で配信中！`;
+
+        // 視聴者や相手配信者からの映像受信リクエスト(Offer)を待機
+        listenForViewers(mySlot);
+
+        // もう片方の枠にすでに相手がいる場合、相手の映像も受信する
+        const otherSlot = mySlot === 1 ? 2 : 1;
+        watchSlot(otherSlot);
+
+      } catch (err) {
+        alert('カメラまたはマイクの許可が必要です: ' + err.message);
+      }
+    });
+
+    // 2. 「観戦する」ボタン
+    btnWatch.addEventListener('click', () => {
+      setupUI('観戦中 (ゲスト)');
+      connStatus.textContent = '配信ステージを観戦中';
+      watchSlot(1);
+      watchSlot(2);
+    });
+
+    // 配信者側：自分の映像を欲しがっている人（視聴者＆相手配信者）に配信する処理
+    function listenForViewers(slotNum) {
+      const offerRef = STAGE_REF.child(`signals/slot${slotNum}/offers`);
+      offerRef.on('child_added', async (snap) => {
+        const viewerId = snap.key;
+        const offer = snap.val();
+        if (!offer) return;
+
+        const pc = new RTCPeerConnection(rtcConfig);
+        outboundPCs[viewerId] = pc;
+
+        localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            STAGE_REF.child(`signals/slot${slotNum}/hostCandidates/${viewerId}`).push(e.candidate.toJSON());
+          }
+        };
+
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+
+        await STAGE_REF.child(`signals/slot${slotNum}/answers/${viewerId}`).set({
+          type: answer.type,
+          sdp: answer.sdp
+        });
+
+        STAGE_REF.child(`signals/slot${slotNum}/viewerCandidates/${viewerId}`).on('child_added', (cSnap) => {
+          pc.addIceCandidate(new RTCIceCandidate(cSnap.val()));
+        });
+      });
+    }
+
+    // 指定した枠(1 or 2)の配信者が現れたら自動で映像を受信する処理
+    function watchSlot(slotNum) {
+      const slotRef = STAGE_REF.child(`slots/slot${slotNum}`);
+      
+      slotRef.on('value', async (snap) => {
+        const data = snap.val();
+        
+        // 配信者が退出した場合
+        if (!data) {
+          hideVideo(slotNum);
+          if (inboundPCs[slotNum]) {
+            inboundPCs[slotNum].close();
+            delete inboundPCs[slotNum];
+          }
+          return;
+        }
+
+        // 自分自身の枠ならスキップ
+        if (data.id === myId) return;
+        // すでに接続済みならスキップ
+        if (inboundPCs[slotNum]) return;
+
+        const pc = new RTCPeerConnection(rtcConfig);
+        inboundPCs[slotNum] = pc;
+
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+
+        pc.ontrack = (e) => {
+          showVideo(slotNum, e.streams[0], false, `参戦者 ${slotNum}`);
+        };
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            STAGE_REF.child(`signals/slot${slotNum}/viewerCandidates/${myId}`).push(e.candidate.toJSON());
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        // 古いシグナルが残っていれば消してからOffer送信
+        await STAGE_REF.child(`signals/slot${slotNum}/answers/${myId}`).remove();
+        await STAGE_REF.child(`signals/slot${slotNum}/offers/${myId}`).set({
+          type: offer.type,
+          sdp: offer.sdp
+        });
+
+        STAGE_REF.child(`signals/slot${slotNum}/answers/${myId}`).on('value', async (ansSnap) => {
+          const ans = ansSnap.val();
+          if (ans && !pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(new RTCSessionDescription(ans));
+          }
+        });
+
+        STAGE_REF.child(`signals/slot${slotNum}/hostCandidates/${myId}`).on('child_added', (cSnap) => {
+          pc.addIceCandidate(new RTCIceCandidate(cSnap.val()));
+        });
+      });
+    }
+
+    // 映像表示ヘルパー
+    function showVideo(slotNum, stream, isLocal, labelText) {
+      const video = document.getElementById(`video-${slotNum}`);
+      const empty = document.getElementById(`empty-${slotNum}`);
+      const label = document.getElementById(`label-${slotNum}`);
+
+      video.srcObject = stream;
+      video.muted = isLocal;
+      if (isLocal) video.classList.add('mirror');
+      else video.classList.remove('mirror');
+
+      video.style.display = 'block';
+      empty.style.display = 'none';
+      label.textContent = labelText;
+      label.style.display = 'block';
+    }
+
+    function hideVideo(slotNum) {
+      const video = document.getElementById(`video-${slotNum}`);
+      const empty = document.getElementById(`empty-${slotNum}`);
+      const label = document.getElementById(`label-${slotNum}`);
+
+      video.srcObject = null;
+      video.style.display = 'none';
+      empty.style.display = 'block';
+      label.style.display = 'none';
+    }
+
+    function setupUI(roleText) {
+      btnBattle.disabled = true;
+      btnWatch.disabled = true;
+      btnLeave.style.display = 'inline-block';
+      roleBadge.textContent = roleText;
+    }
+
+    // チャット送信
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const user = document.getElementById('username-input').value.trim() || '匿名';
+      const text = input.value.trim();
+      if (!text) return;
+
+      STAGE_REF.child('messages').push({
+        type: 'chat',
+        user: user,
+        isFighter: mySlot !== null,
+        text: text
+      });
+      input.value = '';
+    });
+
+    // スパチャ送信
+    function sendGift(emoji, amount, text) {
+      const user = document.getElementById('username-input').value.trim() || '匿名';
+      STAGE_REF.child('messages').push({
+        type: 'superchat',
+        user: user,
+        emoji: emoji,
+        amount: amount,
+        text: text
+      });
+    }
+
+    // チャット＆エフェクト描画
+    function renderMessage(data) {
+      const div = document.createElement('div');
+      if (data.type === 'superchat') {
+        div.className = 'msg msg-superchat';
+        div.innerHTML = `
+          <span class="superchat-amount">${escapeHTML(data.emoji)} ${escapeHTML(data.user)} - ¥${Number(data.amount).toLocaleString()}</span>
+          ${escapeHTML(data.text)}
+        `;
+        triggerFloatingEffect(data.emoji);
+      } else {
+        div.className = 'msg';
+        div.innerHTML = `<span class="msg-user ${data.isFighter ? 'fighter' : ''}">${escapeHTML(data.user)}${data.isFighter ? ' [参戦者]' : ''}</span>${escapeHTML(data.text)}`;
+      }
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function triggerFloatingEffect(emoji) {
+      const layer = document.getElementById('effect-layer');
+      for (let i = 0; i < 5; i++) {
+        setTimeout(() => {
+          const el = document.createElement('div');
+          el.className = 'floating-item';
+          el.textContent = emoji;
+          el.style.left = Math.random() * 80 + 10 + '%';
+          layer.appendChild(el);
+          setTimeout(() => el.remove(), 2500);
+        }, i * 150);
+      }
+    }
+
+    // 退出処理
+    btnLeave.addEventListener('click', async () => {
+      if (mySlot) {
+        await STAGE_REF.child(`slots/slot${mySlot}`).remove();
+        await STAGE_REF.child(`signals/slot${mySlot}`).remove();
+      }
+      location.reload();
+    });
+
+    function escapeHTML(str) {
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+  </script>
+</body>
+</html>
